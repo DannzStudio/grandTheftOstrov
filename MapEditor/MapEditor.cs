@@ -1,5 +1,4 @@
 ﻿using FontStashSharp;
-using Microsoft.VisualBasic.Devices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -25,6 +24,8 @@ public class MapEditor : Game
     // actions
 
     ToolAction currentAction = null;
+
+    List<Object> objects = new();
 
     private KeyboardState _prevKey;
     private MouseState _prevMouse;
@@ -77,7 +78,13 @@ public class MapEditor : Game
         AddButton("Place Road", new Rectangle(130, 12, 110, 32), Color.Gray, () =>
         {
             currentActionClicks = 0;
-            currentAction = new PlaceRoad();
+            currentAction = new PlaceRoad(10);
+        });
+
+        AddButton("Place Main Road", new Rectangle(250, 12, 110, 32), Color.Gray, () =>
+        {
+            currentActionClicks = 0;
+            currentAction = new PlaceRoad(20);
         });
     }
 
@@ -100,6 +107,7 @@ public class MapEditor : Game
         var mouse = Mouse.GetState();
 
         bool leftClicked = mouse.LeftButton == ButtonState.Pressed && _prevMouse.LeftButton == ButtonState.Released;
+        bool rightClicked = mouse.RightButton == ButtonState.Pressed && _prevMouse.RightButton == ButtonState.Released;
         bool guiHit = false;
 
         if (leftClicked)
@@ -120,6 +128,11 @@ public class MapEditor : Game
                 UseAction(pos);
             }
         }
+
+        if(rightClicked)
+        {
+            currentAction.End();
+        }
         
         if (!guiHit)
         {
@@ -135,7 +148,7 @@ public class MapEditor : Game
 
     private void UseAction(Point pos)
     {
-        if (currentActionClicks == 0) currentAction.Start(pos);
+        if (currentActionClicks == 0) currentAction.Start(pos, this);
         if (currentActionClicks > 0) currentAction.Place(pos);
 
         currentActionClicks++;
@@ -185,6 +198,12 @@ public class MapEditor : Game
         _spriteBatch.Begin(transformMatrix: GetCameraMatrix());
         DrawGrid(128, 3000);
         if(currentAction != null) currentAction.Draw(_spriteBatch, _pixel);
+
+        foreach(Object obj in objects)
+        {
+            obj.Draw(_spriteBatch, _pixel);
+        }
+
         _spriteBatch.End();
 
         // Gui
@@ -217,8 +236,8 @@ public class MapEditor : Game
 
     private Point GetMousePointToWorld(Point mousePos)
     {
-        Vector2 temp = ScreenToWorld(new Vector2(mousePos.X, mousePos.Y), _camZoom);
-        Point mousePointInWorld = new Point((int)(temp.X), (int)(temp.Y));
+        Vector2 temp = ScreenToWorld(mousePos.ToVector2(), _camZoom);
+        Point mousePointInWorld = temp.ToPoint();
 
         return mousePointInWorld;
     }
@@ -234,7 +253,7 @@ public class MapEditor : Game
 
     private class ToolAction
     {
-        public virtual void Start(Point startPos)
+        public virtual void Start(Point startPos, MapEditor mp)
         {
 
         }
@@ -254,59 +273,135 @@ public class MapEditor : Game
         }
     }
 
-    private class PlaceRoad : ToolAction
+    private sealed class PlaceRoad : ToolAction
     {
         private Point firstPoint;
         private Point lastPoint;
         private Point middlePoint;
 
+        private Rectangle middleRect;
         private int clickCount;
-        
-        private List<Rectangle> rects = new List<Rectangle>();
 
-        public override void Start(Point startPos)
+        private float segmentSpacing = 4f;
+
+        private int width = 10;
+
+        MapEditor mapEditor;
+
+        private readonly List<Rectangle> rects = new();
+
+        public PlaceRoad(int w)
         {
-            firstPoint = startPos;
-            rects.Add(new Rectangle(startPos + new Point(5, 5), new Point(10, 10)));
+            width = w;
+        }
 
-            clickCount++;
+        public override void Start(Point startPos, MapEditor mp)
+        {
+            mapEditor = mp;
+
+            rects.Clear();
+            firstPoint = startPos;
+            lastPoint = startPos;
+            middlePoint = startPos;
+            middleRect = Rectangle.Empty;
+
+            rects.Add(new Rectangle(startPos - new Point(width / 2, width / 2), new Point(width, width)));
+            clickCount = 1;
         }
 
         public override void Place(Point placePos)
         {
-            if(clickCount == 1)
+            if (clickCount == 1)
             {
                 lastPoint = placePos;
                 middlePoint = CalculateMiddlePoint(firstPoint, lastPoint);
+                middleRect = new Rectangle(middlePoint - new Point(width /2, width /2), new Point(width, width));
 
-                rects.Add(new Rectangle(lastPoint + new Point(5, 5), new Point(10, 10)));
-                rects.Add(new Rectangle(middlePoint + new Point(5, 5), new Point(10, 10)));
+                CalculateBezierCurve();
             }
             else
             {
-                if (rects.Bounds.Contains(placePos))
-                {
-                    btn.OnClick?.Invoke();
-                    guiHit = true;
-                    break;
-                }
+                middlePoint = placePos;
+                middleRect = new Rectangle(middlePoint - new Point(width / 2, width / 2), new Point(width, width));
+
+                CalculateBezierCurve();
             }
+
             clickCount++;
         }
 
-        Point CalculateMiddlePoint(Point first, Point last)
+        private static Point CalculateMiddlePoint(Point first, Point last)
         {
-            Point middle;
+            return new Point((first.X + last.X) / 2, (first.Y + last.Y) / 2);
+        }
 
-            middle = new Point((first.X + last.X)/2, (first.Y + last.Y) / 2);
-            return middle;
+        private void CalculateBezierCurve()
+        {
+            rects.Clear();
+
+            Vector2 p1 = firstPoint.ToVector2();
+            Vector2 p2 = middlePoint.ToVector2();
+            Vector2 p3 = lastPoint.ToVector2();
+
+            float approxLength = Vector2.Distance(p1, p2) + Vector2.Distance(p2, p3);
+            int steps = Math.Clamp((int)(approxLength / Math.Max(4f, segmentSpacing)), 6, 500);
+
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = i / (float)steps;
+                float u = 1f - t;
+                float tt = t * t;
+                float uu = u * u;
+
+                Vector2 pCurrent = (uu * p1) + (2f * u * t * p2) + (tt * p3);
+                rects.Add(new Rectangle(pCurrent.ToPoint() - new Point(5, 5), new Point(10, 10)));
+            }
+        }
+
+        public override void End()
+        {
+            mapEditor.objects.Add(new Road(rects));
         }
 
         public override void Draw(SpriteBatch sb, Texture2D pixel)
         {
-            foreach(Rectangle rect in rects)
+            foreach (Rectangle rect in rects)
             {
                 sb.Draw(pixel, rect, Color.Gray);
+            }
+
+            if (middleRect != Rectangle.Empty)
+            {
+                sb.Draw(pixel, middleRect, Color.Black);
+            }
+        }
+    }
+
+    private class Object
+    {
+        public virtual void Draw(SpriteBatch sb, Texture2D pixel)
+        {
+            
+        }
+    }
+
+    private class Road : Object
+    {
+        List<Rectangle> rects;
+
+        public Road(List<Rectangle> r)
+        {
+            rects = r;
+        }
+
+        public override void Draw(SpriteBatch sb, Texture2D pixel)
+        {
+            foreach(Rectangle r in rects)
+            {
+                foreach (Rectangle rect in rects)
+                {
+                    sb.Draw(pixel, rect, Color.Gray);
+                }
             }
         }
     }
