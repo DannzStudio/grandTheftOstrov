@@ -7,7 +7,7 @@ public class Player : GameObject
 {
     public float Speed = 300f;
     public bool isInCar = false;
-    Car ridingObj;
+    Car? ridingObj;
 
     public Texture2D Texture;
     public Color ObjectColor = Color.White;

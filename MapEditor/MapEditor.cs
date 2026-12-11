@@ -1,15 +1,19 @@
-﻿using Microsoft.Xna.Framework;
+﻿using FontStashSharp;
+using Microsoft.VisualBasic.Devices;
+using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 
-public class Game2 : Game
+public class MapEditor : Game
 {
     private readonly GraphicsDeviceManager _graphics;
     private SpriteBatch _spriteBatch;
     private Texture2D _pixel;
+    private FontSystem _fontSystem;
 
     // camera
     private Vector2 _camPos = Vector2.Zero;
@@ -18,11 +22,14 @@ public class Game2 : Game
     // gui
     private readonly List<GuiButton> _buttons = new();
 
+    // actions
+
+    ToolAction currentAction = null;
 
     private KeyboardState _prevKey;
     private MouseState _prevMouse;
 
-    public Game2()
+    public MapEditor()
     {
         _graphics = new GraphicsDeviceManager(this);
         Content.RootDirectory = "Content";
@@ -45,6 +52,9 @@ public class Game2 : Game
         _spriteBatch = new SpriteBatch(GraphicsDevice);
         _pixel = new Texture2D(GraphicsDevice, 1, 1);
         _pixel.SetData(new[] { Color.White });
+
+        _fontSystem = new FontSystem();
+        _fontSystem.AddFont(File.ReadAllBytes(@"C:\Windows\Fonts\arial.ttf"));
     }
 
     protected override void UnloadContent()
@@ -66,7 +76,8 @@ public class Game2 : Game
 
         AddButton("Place Road", new Rectangle(130, 12, 110, 32), Color.Gray, () =>
         {
-
+            currentActionClicks = 0;
+            currentAction = new PlaceRoad();
         });
     }
 
@@ -81,6 +92,7 @@ public class Game2 : Game
         });
     }
 
+    
     protected override void Update(GameTime gameTime)
     {
         float dt = (float)gameTime.ElapsedGameTime.TotalSeconds;
@@ -101,8 +113,14 @@ public class Game2 : Game
                     break;
                 }
             }
-        }
 
+            if(!guiHit && currentAction != null)
+            {
+                Point pos = GetMousePointToWorld(mouse.Position);
+                UseAction(pos);
+            }
+        }
+        
         if (!guiHit)
         {
             UpdateCamera(key, mouse, dt);
@@ -111,6 +129,16 @@ public class Game2 : Game
         _prevKey = key;
         _prevMouse = mouse;
         base.Update(gameTime);
+    }
+
+    int currentActionClicks;
+
+    private void UseAction(Point pos)
+    {
+        if (currentActionClicks == 0) currentAction.Start(pos);
+        if (currentActionClicks > 0) currentAction.Place(pos);
+
+        currentActionClicks++;
     }
 
     private void UpdateCamera(KeyboardState key, MouseState mouse, float dt)
@@ -156,6 +184,7 @@ public class Game2 : Game
         // Camera
         _spriteBatch.Begin(transformMatrix: GetCameraMatrix());
         DrawGrid(128, 3000);
+        if(currentAction != null) currentAction.Draw(_spriteBatch, _pixel);
         _spriteBatch.End();
 
         // Gui
@@ -163,7 +192,7 @@ public class Game2 : Game
         _spriteBatch.Begin();
         foreach (var btn in _buttons)
         {
-            btn.Draw(_spriteBatch, _pixel, mousePos);
+            btn.Draw(_spriteBatch, _fontSystem, _pixel, mousePos);
         }
         _spriteBatch.End();
 
@@ -186,6 +215,14 @@ public class Game2 : Game
                Matrix.CreateTranslation(new Vector3(GraphicsDevice.Viewport.Width * 0.5f, GraphicsDevice.Viewport.Height * 0.5f, 0f));
     }
 
+    private Point GetMousePointToWorld(Point mousePos)
+    {
+        Vector2 temp = ScreenToWorld(new Vector2(mousePos.X, mousePos.Y), _camZoom);
+        Point mousePointInWorld = new Point((int)(temp.X), (int)(temp.Y));
+
+        return mousePointInWorld;
+    }
+
     private Vector2 ScreenToWorld(Vector2 screenPos, float? zoomOverride = null)
     {
         float z = zoomOverride ?? _camZoom;
@@ -194,6 +231,86 @@ public class Game2 : Game
                      Matrix.CreateTranslation(new Vector3(GraphicsDevice.Viewport.Width * 0.5f, GraphicsDevice.Viewport.Height * 0.5f, 0f));
         return Vector2.Transform(screenPos, Matrix.Invert(mat));
     }
+
+    private class ToolAction
+    {
+        public virtual void Start(Point startPos)
+        {
+
+        }
+        public virtual void Place(Point placePos)
+        {
+
+        }
+
+        public virtual void End()
+        {
+            
+        }
+
+        public virtual void Draw(SpriteBatch sb, Texture2D pixel)
+        {
+
+        }
+    }
+
+    private class PlaceRoad : ToolAction
+    {
+        private Point firstPoint;
+        private Point lastPoint;
+        private Point middlePoint;
+
+        private int clickCount;
+        
+        private List<Rectangle> rects = new List<Rectangle>();
+
+        public override void Start(Point startPos)
+        {
+            firstPoint = startPos;
+            rects.Add(new Rectangle(startPos + new Point(5, 5), new Point(10, 10)));
+
+            clickCount++;
+        }
+
+        public override void Place(Point placePos)
+        {
+            if(clickCount == 1)
+            {
+                lastPoint = placePos;
+                middlePoint = CalculateMiddlePoint(firstPoint, lastPoint);
+
+                rects.Add(new Rectangle(lastPoint + new Point(5, 5), new Point(10, 10)));
+                rects.Add(new Rectangle(middlePoint + new Point(5, 5), new Point(10, 10)));
+            }
+            else
+            {
+                if (rects.Bounds.Contains(placePos))
+                {
+                    btn.OnClick?.Invoke();
+                    guiHit = true;
+                    break;
+                }
+            }
+            clickCount++;
+        }
+
+        Point CalculateMiddlePoint(Point first, Point last)
+        {
+            Point middle;
+
+            middle = new Point((first.X + last.X)/2, (first.Y + last.Y) / 2);
+            return middle;
+        }
+
+        public override void Draw(SpriteBatch sb, Texture2D pixel)
+        {
+            foreach(Rectangle rect in rects)
+            {
+                sb.Draw(pixel, rect, Color.Gray);
+            }
+        }
+    }
+
 
     private sealed class GuiButton
     {
@@ -204,10 +321,11 @@ public class Game2 : Game
 
         public SpriteFont font;
 
-        public void Draw(SpriteBatch sb, Texture2D pixel, Point mousePos)
+        public void Draw(SpriteBatch sb, FontSystem _fontSystem, Texture2D pixel, Point mousePos)
         {
             bool hover = Bounds.Contains(mousePos);
             Color bg = hover ? Color.Lerp(Color, Color.White, 0.2f) : Color;
+            var font = _fontSystem.GetFont(16);
 
             sb.Draw(pixel, Bounds, bg);
             sb.Draw(pixel, new Rectangle(Bounds.X, Bounds.Y, Bounds.Width, 2), Color.White * 0.4f);

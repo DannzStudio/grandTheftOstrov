@@ -1,2 +1,2 @@
-﻿using var game = new Game2();
+﻿using var game = new MapEditor();
 game.Run();
