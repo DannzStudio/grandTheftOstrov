@@ -129,7 +129,7 @@ public class MapEditor : Game
             }
         }
 
-        if(rightClicked)
+        if(rightClicked && currentAction != null)
         {
             currentAction.End();
         }
@@ -346,6 +346,9 @@ public class MapEditor : Game
             float approxLength = Vector2.Distance(p1, p2) + Vector2.Distance(p2, p3);
             int steps = Math.Clamp((int)(approxLength / Math.Max(4f, segmentSpacing)), 6, 500);
 
+            Point halfSize = new Point(width / 2, width / 2);
+            Point fullSize = new Point(width, width);
+
             for (int i = 0; i <= steps; i++)
             {
                 float t = i / (float)steps;
@@ -354,13 +357,16 @@ public class MapEditor : Game
                 float uu = u * u;
 
                 Vector2 pCurrent = (uu * p1) + (2f * u * t * p2) + (tt * p3);
-                rects.Add(new Rectangle(pCurrent.ToPoint() - new Point(5, 5), new Point(10, 10)));
+                rects.Add(new Rectangle(pCurrent.ToPoint() - halfSize, fullSize));
             }
         }
 
         public override void End()
         {
             mapEditor.objects.Add(new Road(rects));
+            mapEditor.currentActionClicks = 0;
+            mapEditor.currentAction = new PlaceRoad(width);
+
         }
 
         public override void Draw(SpriteBatch sb, Texture2D pixel)
@@ -396,12 +402,9 @@ public class MapEditor : Game
 
         public override void Draw(SpriteBatch sb, Texture2D pixel)
         {
-            foreach(Rectangle r in rects)
+            foreach (Rectangle rect in rects)
             {
-                foreach (Rectangle rect in rects)
-                {
-                    sb.Draw(pixel, rect, Color.Gray);
-                }
+                sb.Draw(pixel, rect, Color.Gray);
             }
         }
     }
