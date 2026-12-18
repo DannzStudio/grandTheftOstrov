@@ -11,6 +11,7 @@ public class MapEditor : Game
     private readonly GraphicsDeviceManager _graphics;
     private SpriteBatch _spriteBatch;
     private Texture2D _pixel;
+    private Texture2D _circle;
     private FontSystem _fontSystem;
 
     // camera
@@ -19,6 +20,8 @@ public class MapEditor : Game
 
     // gui
     private readonly List<GuiButton> _buttons = new();
+
+    private int btnShowID = 0;
 
     // actions
     private ToolAction currentAction = null;
@@ -51,17 +54,41 @@ public class MapEditor : Game
         _pixel = new Texture2D(GraphicsDevice, 1, 1);
         _pixel.SetData(new[] { Color.White });
 
+        _circle = MakeSimpleCircle(64);
+
         _fontSystem = new FontSystem();
         _fontSystem.AddFont(File.ReadAllBytes(@"C:\Windows\Fonts\arial.ttf"));
+    }
+
+    private Texture2D MakeSimpleCircle(int radius)
+    {
+        int size = radius * 2;
+        Texture2D tex = new Texture2D(GraphicsDevice, size, size);
+        Color[] data = new Color[size * size];
+
+        int rSq = radius * radius;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                int dx = x - radius;
+                int dy = y - radius;
+                data[y * size + x] = (dx * dx + dy * dy <= rSq) ? Color.White : Color.Transparent;
+            }
+        }
+
+        tex.SetData(data);
+        return tex;
     }
 
     protected override void UnloadContent()
     {
         _pixel?.Dispose();
+        _circle?.Dispose();
         base.UnloadContent();
     }
 
-    private void InitGui()
+    private void InitGui() // 0 - All the time | 1 - Road
     {
         _buttons.Clear();
 
@@ -69,47 +96,67 @@ public class MapEditor : Game
         {
             _camPos = Vector2.Zero;
             _camZoom = 1f;
-        });
+            btnShowID = 0;
+            currentAction = null;
+        }, 0);
+
+        // Road 
 
         AddButton("Place Road", new Rectangle(130, 12, 110, 32), Color.Gray, () =>
         {
             currentActionClicks = 0;
-            currentAction = new PlaceRoad(10, this);
-        });
+            currentAction = new PlaceRoad(50, this);
+            btnShowID = 1;
+        }, 0);
 
-        AddButton("10", new Rectangle(250, 12, 125, 32), Color.Gray, () =>
+        AddButton("50", new Rectangle(130, 49, 30, 32), Color.LightGray, () =>
         {
             currentActionClicks = 0;
-            currentAction = new PlaceRoad(20, this);
-        });
+            currentAction = new PlaceRoad(50, this);
+        }, 1);
 
-        AddButton("20", new Rectangle(250, 12, 125, 32), Color.Gray, () =>
+        AddButton("85", new Rectangle(165, 49, 30, 32), Color.LightGray, () =>
         {
             currentActionClicks = 0;
-            currentAction = new PlaceRoad(20, this);
-        });
+            currentAction = new PlaceRoad(85, this);
+        }, 1);
 
-        AddButton("44", new Rectangle(250, 12, 125, 32), Color.Gray, () =>
+        AddButton("110", new Rectangle(200, 49, 40, 32), Color.LightGray, () =>
         {
             currentActionClicks = 0;
-            currentAction = new PlaceRoad(20, this);
-        });
+            currentAction = new PlaceRoad(110, this);
+        }, 1);
 
-        AddButton("+ Bod [N]", new Rectangle(383, 12, 105, 32), Color.DarkSeaGreen, () =>
+        AddButton("200", new Rectangle(245, 49, 40, 32), Color.LightGray, () =>
+        {
+            currentActionClicks = 0;
+            currentAction = new PlaceRoad(200, this);
+        }, 1);
+
+        AddButton("+ Bod [N]", new Rectangle(290, 49, 105, 32), Color.DarkSeaGreen, () =>
         {
             if (currentAction is PlaceRoad roadTool)
                 roadTool.AddControlPoint();
-        });
+        }, 1);
+
+        AddButton("Roundabout", new Rectangle(130, 86, 105, 32), Color.DarkSeaGreen, () =>
+        {
+            currentActionClicks = 0;
+            currentAction = new PlaceRoundabout(110, this);
+        }, 1);
+
+        //////
     }
 
-    private void AddButton(string text, Rectangle bounds, Color color, Action onClick)
+    private void AddButton(string text, Rectangle bounds, Color color, Action onClick, int showID)
     {
         _buttons.Add(new GuiButton
         {
             Text = text,
             Bounds = bounds,
             Color = color,
-            OnClick = onClick
+            OnClick = onClick,
+            showID = showID
         });
     }
 
@@ -183,7 +230,7 @@ public class MapEditor : Game
 
     private void UpdateCamera(KeyboardState key, MouseState mouse, float dt)
     {
-        float speed = 600f / _camZoom;
+        float speed = 600f / (_camZoom / 3);
         Vector2 move = Vector2.Zero;
 
         if (key.IsKeyDown(Keys.W) || key.IsKeyDown(Keys.Up)) move.Y -= 1;
@@ -207,7 +254,7 @@ public class MapEditor : Game
         if (wheel != 0)
         {
             float oldZoom = _camZoom;
-            _camZoom = Math.Clamp(_camZoom + Math.Sign(wheel) * 0.1f, 0.25f, 3f);
+            _camZoom = Math.Clamp(_camZoom + Math.Sign(wheel) * 0.1f, 0.05f, 3f);
 
             Vector2 screenMouse = mouse.Position.ToVector2();
             _camPos += ScreenToWorld(screenMouse, oldZoom) - ScreenToWorld(screenMouse, _camZoom);
@@ -219,21 +266,23 @@ public class MapEditor : Game
         GraphicsDevice.Clear(new Color(75, 118, 72));
 
         _spriteBatch.Begin(transformMatrix: GetCameraMatrix());
-        DrawGrid(128, 3000);
+        DrawGrid(200, 7000);
 
         foreach (Object obj in objects)
         {
-            obj.Draw(_spriteBatch, _pixel);
+            obj.Draw(_spriteBatch, _pixel, _circle);
         }
 
-        currentAction?.Draw(_spriteBatch, _pixel);
+        currentAction?.Draw(_spriteBatch, _pixel, _circle);
         _spriteBatch.End();
 
         var mousePos = Mouse.GetState().Position;
         _spriteBatch.Begin();
         foreach (var btn in _buttons)
         {
-            btn.Draw(_spriteBatch, _fontSystem, _pixel, mousePos);
+            if(btn.showID == 0) btn.Draw(_spriteBatch, _fontSystem, _pixel, mousePos);
+            if(btn.showID != 0 && btn.showID == btnShowID) btn.Draw(_spriteBatch, _fontSystem, _pixel, mousePos);
+
         }
         _spriteBatch.End();
 
@@ -244,9 +293,9 @@ public class MapEditor : Game
     {
         Color lineCol = Color.White * 0.1f;
         for (int x = -halfSize; x <= halfSize; x += step)
-            _spriteBatch.Draw(_pixel, new Rectangle(x, -halfSize, 1, halfSize * 2), lineCol);
+            _spriteBatch.Draw(_pixel, new Rectangle(x, -halfSize, 7, halfSize * 2), lineCol);
         for (int y = -halfSize; y <= halfSize; y += step)
-            _spriteBatch.Draw(_pixel, new Rectangle(-halfSize, y, halfSize * 2, 1), lineCol);
+            _spriteBatch.Draw(_pixel, new Rectangle(-halfSize, y, halfSize * 2, 7), lineCol);
     }
 
     private Matrix GetCameraMatrix()
@@ -278,7 +327,7 @@ public class MapEditor : Game
         public virtual void UpdateInput(Point worldMouse, bool leftDown, bool leftReleased) { }
         public virtual void End() { }
         public virtual void Update() { }
-        public virtual void Draw(SpriteBatch sb, Texture2D pixel) { }
+        public virtual void Draw(SpriteBatch sb, Texture2D pixel, Texture2D circle) { }
     }
 
     private sealed class PlaceRoad : ToolAction
@@ -293,7 +342,7 @@ public class MapEditor : Game
         private int draggedIndex = -1;
         private bool hasEndPoint = false;
 
-        private float snapDist = 5f;
+        private float snapDist = 50f;
         private Vector2 snapVector = Vector2.Zero;
         private bool hasSnap = false;
 
@@ -323,7 +372,7 @@ public class MapEditor : Game
 
             if (hasEndPoint)
             {
-                draggedIndex = FindHandleAt(pos, 18f);
+                draggedIndex = FindHandleAt(pos, width);
                 return;
             }
 
@@ -341,7 +390,7 @@ public class MapEditor : Game
         public override void UpdateInput(Point worldMouse, bool leftDown, bool leftReleased)
         {
             Vector2 mouse = worldMouse.ToVector2();
-            mouseRect = new Rectangle(worldMouse - new Point(5, 5), new Point(10, 10));
+            mouseRect = new Rectangle(worldMouse - new Point((width - 10) / 2, (width - 10) / 2), new Point(width - 10, width - 10));
 
             bool draggingMiddle = draggedIndex > 0 && draggedIndex < controlPoints.Count - 1;
             if (!draggingMiddle)
@@ -355,7 +404,7 @@ public class MapEditor : Game
 
             if (leftDown && draggedIndex == -1 && hasEndPoint)
             {
-                draggedIndex = FindHandleAt(mouse, 18f);
+                draggedIndex = FindHandleAt(mouse, width);
             }
 
             if (draggedIndex != -1 && leftDown)
@@ -481,12 +530,12 @@ public class MapEditor : Game
             mapEditor.currentAction = new PlaceRoad(width, mapEditor);
         }
 
-        public override void Draw(SpriteBatch sb, Texture2D pixel)
+        public override void Draw(SpriteBatch sb, Texture2D pixel, Texture2D circle)
         {
             sb.Draw(pixel, mouseRect, Color.Cyan);
 
             foreach (Rectangle rect in rects)
-                sb.Draw(pixel, rect, Color.Gray);
+                sb.Draw(circle, rect, Color.Gray);
 
             int handleSize = Math.Max(12, width);
             for (int i = 0; i < controlPoints.Count; i++)
@@ -502,9 +551,150 @@ public class MapEditor : Game
         }
     }
 
+    private sealed class PlaceRoundabout : ToolAction
+    {
+        private readonly List<Vector2> controlPoints = new();
+        private readonly List<Rectangle> rects = new();
+
+        private Rectangle mouseRect;
+
+        private readonly int width;
+        private readonly float segmentSpacing = 8f;
+        private int draggedIndex = -1;
+
+        private readonly MapEditor mapEditor;
+
+        public PlaceRoundabout(int w, MapEditor mp)
+        {
+            width = w;
+            mapEditor = mp;
+        }
+
+        public override void Start(Point startPos, MapEditor mp)
+        {
+            controlPoints.Clear();
+            rects.Clear();
+            draggedIndex = -1;
+
+            controlPoints.Add(startPos.ToVector2());
+            RebuildCircle();
+        }
+
+        public override void Place(Point placePos)
+        {
+            Vector2 pos = placePos.ToVector2();
+
+            if (controlPoints.Count == 1)
+            {
+                controlPoints.Add(pos);
+                RebuildCircle();
+                return;
+            }
+
+            draggedIndex = FindHandleAt(pos, Math.Max(18f, width * 0.5f));
+        }
+
+        public override void UpdateInput(Point worldMouse, bool leftDown, bool leftReleased)
+        {
+            Vector2 mouse = worldMouse.ToVector2();
+            int indicatorSize = Math.Max(10, width - 10);
+            mouseRect = new Rectangle(
+                worldMouse.X - indicatorSize / 2,
+                worldMouse.Y - indicatorSize / 2,
+                indicatorSize,
+                indicatorSize
+            );
+
+            if (leftDown && draggedIndex == -1 && controlPoints.Count == 2)
+            {
+                draggedIndex = FindHandleAt(mouse, Math.Max(18f, width * 0.5f));
+            }
+
+            if (draggedIndex != -1 && leftDown)
+            {
+                controlPoints[draggedIndex] = mouse;
+                RebuildCircle();
+            }
+
+            if (leftReleased)
+            {
+                draggedIndex = -1;
+            }
+        }
+
+        private int FindHandleAt(Vector2 pos, float radius)
+        {
+            float rSq = radius * radius;
+            for (int i = 0; i < controlPoints.Count; i++)
+            {
+                if (Vector2.DistanceSquared(controlPoints[i], pos) <= rSq)
+                    return i;
+            }
+            return -1;
+        }
+
+        private void RebuildCircle()
+        {
+            rects.Clear();
+            if (controlPoints.Count != 2)
+                return;
+
+            Vector2 center = controlPoints[0];
+            float radius = Vector2.Distance(controlPoints[0], controlPoints[1]);
+            if (radius < 1f)
+                return;
+
+            Point halfSize = new Point(width / 2, width / 2);
+            Point fullSize = new Point(width, width);
+
+            // Obvod kruhu, ne obsah
+            float circumference = 2f * MathF.PI * radius;
+            int steps = Math.Clamp((int)(circumference / Math.Max(4f, segmentSpacing)), 16, 500);
+
+            for (int s = 0; s < steps; s++)
+            {
+                float t = (s / (float)steps) * MathF.PI * 2f;
+
+                float x = center.X + radius * MathF.Cos(t);
+                float y = center.Y + radius * MathF.Sin(t);
+
+                rects.Add(new Rectangle((int)x - halfSize.X, (int)y - halfSize.Y, fullSize.X, fullSize.Y));
+            }
+        }
+
+        public override void End()
+        {
+            if (rects.Count > 0)
+                mapEditor.objects.Add(new Road(rects));
+
+            mapEditor.currentActionClicks = 0;
+            mapEditor.currentAction = new PlaceRoundabout(width, mapEditor);
+        }
+
+        public override void Draw(SpriteBatch sb, Texture2D pixel, Texture2D circle)
+        {
+            if (circle != null && mouseRect != Rectangle.Empty)
+                sb.Draw(circle, mouseRect, Color.Cyan * 0.5f);
+
+            Texture2D segmentTex = circle ?? pixel;
+            foreach (Rectangle rect in rects)
+                sb.Draw(segmentTex, rect, Color.Gray);
+
+            int handleSize = Math.Max(12, width / 3);
+            for (int i = 0; i < controlPoints.Count; i++)
+            {
+                Point p = controlPoints[i].ToPoint();
+                Rectangle handle = new Rectangle(p.X - handleSize / 2, p.Y - handleSize / 2, handleSize, handleSize);
+
+                Color col = i == 0 ? Color.LimeGreen : Color.Black;
+                sb.Draw(pixel, handle, col);
+            }
+        }
+    }
+
     private class Object
     {
-        public virtual void Draw(SpriteBatch sb, Texture2D pixel) { }
+        public virtual void Draw(SpriteBatch sb, Texture2D pixel, Texture2D circle) { }
     }
 
     private sealed class Road : Object
@@ -516,10 +706,10 @@ public class MapEditor : Game
             rects = new List<Rectangle>(r);
         }
 
-        public override void Draw(SpriteBatch sb, Texture2D pixel)
+        public override void Draw(SpriteBatch sb, Texture2D pixel, Texture2D circle)
         {
             foreach (Rectangle rect in rects)
-                sb.Draw(pixel, rect, Color.Gray);
+                sb.Draw(circle, rect, Color.Gray);
         }
     }
 
@@ -529,6 +719,8 @@ public class MapEditor : Game
         public Rectangle Bounds;
         public Color Color;
         public Action OnClick;
+
+        public int showID = 0; // 0 - All the time | 1 - Road
 
         public void Draw(SpriteBatch sb, FontSystem _fontSystem, Texture2D pixel, Point mousePos)
         {
